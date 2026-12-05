@@ -227,11 +227,15 @@ client ──► public IP :80 (Google load balancer) ──► Service greeting
   - add an Ingress in front of the Service (which becomes internal, `ClusterIP`), listening on `443` and redirecting `80` to `443`;
   - let cert-manager (Let's Encrypt) or a Google-managed certificate issue and renew the TLS certificate.
   TLS is terminated at the Ingress: the Go server stays plain HTTP on `8080`, and certificates are managed in one place, not in each app.
-- **Spot VM:** the cluster runs on a Spot VM, which Google can reclaim at any time. A short downtime is possible.
+- **No CI pipeline on push yet:** `cloudbuild.yaml` describes the build (build → Trivy → push), but nothing runs automatically on each push. Next step: a CI pipeline on every push and merge request (`go vet`, image build, Trivy scan), with GitHub Actions since the repo is on GitHub (with GitLab CI, the stages would be the same). The deployment would then be handled by ArgoCD (GitOps): the CI updates the image tag in the manifests, and ArgoCD syncs the cluster from Git.
+- **No autoscaling:** in production, I would add a HorizontalPodAutoscaler based on CPU usage (relative to the CPU request), with a minimum and a maximum number of replicas.
+- **Plain manifests:** fine for a single environment. With several environments, I would use Kustomize overlays (image, replicas per environment).
 - **Manual setup:** the Artifact Registry repository was created by hand for this test. In production, it would be managed with Terraform, with a dedicated service account for Cloud Build holding only the roles it needs.
 - **Logs:** plain text for now. In production, I would write structured JSON logs to stdout with `log/slog`, so they can be collected and searched (Loki, Elasticsearch).
 ## Resources
  
 - [Go: Writing Web Applications (net/http)](https://go.dev/doc/articles/wiki/)
 - [net/http package documentation](https://pkg.go.dev/net/http)
+- [Kubernetes: Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
+- [Distroless images](https://github.com/GoogleContainerTools/distroless)
 - AI was used as a tutor to understand concepts. The code was written and is understood by me.
