@@ -85,7 +85,21 @@ If only `roles/artifactregistry.writer` is granted, keep the logs bucket and run
  
 ### Deploy on GKE
  
-TODO
+```bash
+# Connect kubectl to the cluster
+gcloud container clusters get-credentials <CLUSTER_NAME> --location <LOCATION>
+ 
+# Check the manifests without changing anything, then apply them
+kubectl apply --dry-run=server -f k8s/
+kubectl apply -f k8s/
+ 
+# Follow the rollout, check the pods and get the public IP
+kubectl rollout status deployment/greeting-api
+kubectl get pods
+kubectl get service greeting-api      # EXTERNAL-IP column
+```
+
+To debug a pod: `kubectl describe pod <name>` (Events at the bottom), then `kubectl logs <name>`
  
 ## Usage
 
@@ -153,7 +167,58 @@ Result: a very small image, with a reduced attack surface.
 - **No shell in the image**: to debug, I use the logs, `/healthz`, and `kubectl debug` if I need a shell.
 
 ### Kubernetes setup
+ 
+Two manifests in `k8s/`:
+ 
+**`deployment.yaml`**
+- **2 replicas**: if one pod fails or restarts, the other keeps serving traffic.
+- **Probes on `/healthz`**:
+  - readiness every 5 s: if it fails 3 times (~15 s), the Service stops sending traffic to the pod;
+  - liveness every 10 s: if it fails 3 times (~30 s), the container is restarted.
+  Readiness reacts fast to protect traffic; liveness is more tolerant, to avoid restarting a pod that is only slow for a moment.
+- **Resources**, based on measurements (`kubectl top pods`: ~1m CPU, ~1Mi memory at rest):
+  - requests `50m` CPU / `32Mi` memory: reserved on the node, used by the scheduler to place the pod;
+  - memory limit `64Mi`: a memory leak can't take down the node (the container is OOMKilled and restarted);
+  - **no CPU limit**: a CPU limit can throttle the pod even when the node has idle CPU. The CPU request still guarantees its share.
+- **`securityContext`**, following the [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) `restricted` profile: `runAsNonRoot`, `allowPrivilegeEscalation: false`, all Linux capabilities dropped, `seccompProfile: RuntimeDefault`. Plus `readOnlyRootFilesystem: true`, since the server writes no files. The image is already non-root: Kubernetes enforces it and locks down the rest.
+- **Image pinned to `v1`**, built for `linux/amd64`.
+**`service.yaml`**
+- **Type `LoadBalancer`**: Google creates a load balancer with a public IP, as asked (plain HTTP on a raw IP).
+- **Port `80` → `targetPort` `8080`**: clients use the standard HTTP port, the container listens on `8080` without special privileges.
+- **Selector `app: greeting-api`**: the Service finds the pods by their label, and follows them when they are recreated.
 
+### What goes in CI / at runtime, not in the image
+ 
+**The image contains only the binary**: no secrets, no environment-specific configuration. The same image can run in dev, staging and production without being rebuilt.
+
+**Already in place:** `cloudbuild.yaml` describes the CI pipeline (build → Trivy → push). It works up to the scan; only the push is blocked by the service account permissions.
+ 
+**What I would add in production:**
+
+- Renovate to update the base images pinned by digest.
+
+## Project Architecture
+ 
+```
+greeting-api/
+├── main.go             # the HTTP server (/hello, /healthz)
+├── go.mod              # Go module definition
+├── Containerfile       # multi-stage build → distroless image
+├── cloudbuild.yaml     # CI: build → Trivy scan → push
+├── k8s/
+│   ├── deployment.yaml # 2 replicas, probes, resources, securityContext
+│   └── service.yaml    # LoadBalancer, port 80 → 8080
+├── .gitignore
+└── README.md
+```
+ 
+Request flow:
+ 
+```
+client ──► public IP :80 (Google load balancer) ──► Service greeting-api ──┬──► pod 1 :8080
+                                                                           └──► pod 2 :8080
+                                                   image pulled from Artifact Registry
+```
 
 ## Limits & Next Steps
  
