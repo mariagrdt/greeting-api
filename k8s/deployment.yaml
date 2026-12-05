@@ -24,4 +24,45 @@ spec:
         image: europe-west4-docker.pkg.dev/mariajuin-wiremind-d363/greeting-api/greeting-api:v1
         ports:
         - containerPort: 8080
-    
+
+        # Readiness: is the server ready to answer, not just running?
+        # If it fails, the Service stops sending traffic to this pod.
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          periodSeconds: 5
+          failureThreshold: 3
+        # Liveness: Is the server alive, not blocked? 
+        # If it fails, kubernetes restart the container
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          periodSeconds: 10
+          failureThreshold: 3
+        
+        # Resources: requests reserve CPU/memory on the node (used to place the pod).
+        # No CPU limit: avoid throttling, the pod can use idle CPU; the request
+        # still guarantees its share. Memory limit: a leak can't take down the node
+        # (above 64Mi the container is OOMKilled and restarted).
+        # Measured at rest with `kubectl top pods`: ~1m CPU, ~1Mi memory.
+        resources:
+          requests:
+        resources:
+          requests:
+            cpu: 50m
+            memory: 32Mi
+          limits:
+            memory: 64Mi
+        
+        # Security: the image is already distroless and non-root; here Kubernetes
+        # enforces it and locks down the rest (Pod Security Standards "restricted").
+        securityContext:
+          runAsNonRoot: true                # refuse to start if the image runs as root
+          allowPrivilegeEscalation: false   # the process can never gain more privileges
+          readOnlyRootFilesystem: true      # nothing can be written in the container
+          capabilities:                     
+            drop: ["ALL"]                   # Remove all special admin powers (Linux capabilities) from the container.
+          seccompProfile:
+            type: RuntimeDefault            # block unusual/dangerous system calls
