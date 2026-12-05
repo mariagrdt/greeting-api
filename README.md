@@ -84,3 +84,14 @@ I first wrote a Python (Flask) version, which also worked, but Go is simpler to 
 Kubernetes calls this route regularly (liveness and readiness probes) to check that the server is alive and ready to receive traffic.
  
 I chose an HTTP check rather than a TCP check: a TCP check only proves the port is open, while an HTTP check proves the Go code actually answers.
+
+### Container image
+
+The `Containerfile` uses a multi-stage build:
+ 
+1. **Build stage** (`golang:1.27.4-alpine`): compiles the server into a static binary, with cgo disabled (`CGO_ENABLED=0`), so it doesn't depend on the C library (libc).
+2. **Runtime stage** (`gcr.io/distroless/static-debian13:nonroot`): copies only this binary into a distroless image, with no shell and no package manager, and runs it as a non-root user (`65532`).
+Result: a very small image, with a reduced attack surface.
+ 
+- **Base images pinned by tag + digest** (`golang:1.27.4-alpine@sha256:...`), not `latest`: the tag is for humans (readable), the digest guarantees the exact same image at every build, even if the tag is moved. Every image change is a deliberate, traceable change. In production, Renovate or Dependabot would open a PR when a new version is released, and a Trivy scan in CI would flag vulnerabilities in the base images.
+- **No shell in the image**: to debug, I use the logs, `/healthz`, and `kubectl debug` if I need a shell.
