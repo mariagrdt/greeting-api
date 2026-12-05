@@ -23,6 +23,6 @@ func healthz(w http.ResponseWriter, r *http.Request) {
 
 func main() {
 	http.HandleFunc("/hello", hello)
-	http.HandleFunc("/healthz", healthz)
+	http.HandleFunc("/healthz", healthz) // probes (if the server is healthy, responds 200)
 	log.Fatal(http.ListenAndServe(":8080", nil))
 }
