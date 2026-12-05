@@ -1,0 +1,27 @@
+# Deployment: runs 2 replicas of the greeting-api image on the cluster.
+# Kubernetes keeps 2 healthy pods running: if one crashes, it is recreated.
+# Pods are found by their label (app: greeting-api), used by the selector
+# and by the Service.
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: greeting-api
+  labels:
+    app: greeting-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: greeting-api
+  template: 
+    metadata:
+      labels:
+        app: greeting-api
+    spec:
+      containers:
+      - name: greeting-api
+        image: europe-west4-docker.pkg.dev/mariajuin-wiremind-d363/greeting-api/greeting-api:v1
+        ports:
+        - containerPort: 8080
+    

@@ -89,6 +89,11 @@ TODO
  
 ## Usage
 
+### Live URL
+http://35.204.161.94/hello?firstname=Maria&lastname=Makarova
+
+Health check: http://35.204.161.94/healthz
+
 ### Route
  
 `GET /hello?firstname=<firstname>&lastname=<lastname>`
@@ -146,3 +151,22 @@ Result: a very small image, with a reduced attack surface.
  
 - **Base images pinned by tag + digest** (`golang:1.27.4-alpine@sha256:...`), not `latest`: the tag is for humans (readable), the digest guarantees the exact same image at every build, even if the tag is moved. Every image change is a deliberate, traceable change. In production, Renovate or Dependabot would open a PR when a new version is released, and a Trivy scan in CI would flag vulnerabilities in the base images.
 - **No shell in the image**: to debug, I use the logs, `/healthz`, and `kubectl debug` if I need a shell.
+
+### Kubernetes setup
+
+
+## Limits & Next Steps
+ 
+- **No HTTPS:** the service is exposed over plain HTTP on a raw IP, as asked. In production, I would:
+  - use a domain name, with a DNS `A` record pointing to a reserved static IP;
+  - add an Ingress in front of the Service (which becomes internal, `ClusterIP`), listening on `443` and redirecting `80` to `443`;
+  - let cert-manager (Let's Encrypt) or a Google-managed certificate issue and renew the TLS certificate.
+  TLS is terminated at the Ingress: the Go server stays plain HTTP on `8080`, and certificates are managed in one place, not in each app.
+- **Spot VM:** the cluster runs on a Spot VM, which Google can reclaim at any time. A short downtime is possible.
+- **Manual setup:** the Artifact Registry repository was created by hand for this test. In production, it would be managed with Terraform, with a dedicated service account for Cloud Build holding only the roles it needs.
+- **Logs:** plain text for now. In production, I would write structured JSON logs to stdout with `log/slog`, so they can be collected and searched (Loki, Elasticsearch).
+## Resources
+ 
+- [Go: Writing Web Applications (net/http)](https://go.dev/doc/articles/wiki/)
+- [net/http package documentation](https://pkg.go.dev/net/http)
+- AI was used as a tutor to understand concepts. The code was written and is understood by me.
