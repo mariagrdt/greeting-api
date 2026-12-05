@@ -29,8 +29,32 @@ go run .
 The server listens on port `8080`.
 
 ### Build the image
+
+The GKE nodes are x86 (`amd64`), so the image must be built for `linux/amd64`, even from an ARM Mac.
  
-TODO
+**Test locally** (native architecture):
+ 
+```bash
+docker build -f Containerfile -t greeting-api:dev .
+docker run --rm -p 8080:8080 greeting-api:dev
+```
+
+**Build for the cluster and push to Artifact Registry:**
+ 
+```bash
+gcloud auth configure-docker europe-west4-docker.pkg.dev
+docker buildx build --platform linux/amd64 -f Containerfile \
+  -t europe-west4-docker.pkg.dev/<PROJECT_ID>/greeting-api/greeting-api:v1 \
+  --push .
+```
+ 
+**With Cloud Build** (`cloudbuild.yaml`, builds on x86 machines):
+```bash
+gcloud builds submit --region europe-west4 \
+  --default-buckets-behavior regional-user-owned-bucket
+```
+ 
+The Cloud Build step succeeds, but the push fails in this project: the Cloud Build service account has no write access to Artifact Registry, and my Editor role can't grant IAM roles. I asked for the role. In the meantime, the image was built locally with `buildx` and pushed with my own account.
  
 ### Deploy on GKE
  

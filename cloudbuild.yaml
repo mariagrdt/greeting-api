@@ -1,0 +1,15 @@
+# Build the image
+steps: 
+- name: 'gcr.io/cloud-builders/docker'
+  args: ["build", "-f", "Containerfile", "-t", "europe-west4-docker.pkg.dev/$PROJECT_ID/greeting-api/greeting-api:v1", "." ]
+
+# Push the image to Artifact Registry
+images:
+ - "europe-west4-docker.pkg.dev/$PROJECT_ID/greeting-api/greeting-api:v1"
+
+logsBucket: "gs://mariajuin-wiremind-d363-build-logs"
+options:
+  logging: GCS_ONLY
+
+#options:
+#  logging: CLOUD_LOGGING_ONLY
