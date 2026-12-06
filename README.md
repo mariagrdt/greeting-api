@@ -85,7 +85,7 @@ So the image was built locally for `linux/amd64` with `buildx` and pushed with m
    ```bash
    gcloud beta builds submit --region europe-west4 \
      --default-buckets-behavior regional-user-owned-bucket
-    ```
+   ```
 3. Delete the temporary logs bucket: `gcloud storage rm --recursive gs://<PROJECT_ID>-build-logs`.
 
 If only `roles/artifactregistry.writer` is granted, keep the logs bucket and run `gcloud builds submit` as is.
@@ -109,7 +109,7 @@ kubectl get service greeting-api      # EXTERNAL-IP column
 **Check which version is running and read the logs:**
 
 ```bash
-kubectl get deployment greeting-api -o wide   # IMAGES column: ...:v1 or ...:v2
+kubectl get deployment greeting-api -o wide   # IMAGES column: ...:v3
 kubectl logs -l app=greeting-api              # JSON logs of all the pods (label selector)
 ```
 
@@ -123,7 +123,7 @@ kubectl rollout undo deployment/greeting-api      # back to the previous revisio
 kubectl apply -f k8s/                             # back to what the manifest (and Git) says
 ```
 
-To debug a pod: `kubectl describe pod <name>` (Events at the bottom), then `kubectl logs <name>`
+To debug a pod: `kubectl describe pod <name>` (Events at the bottom), then `kubectl logs <name>`.
  
 ## Usage
 
@@ -167,8 +167,8 @@ I first wrote a Python (Flask) version, which also worked, but Go is simpler to 
 ### API behaviour
 
 - **A missing argument returns `400`, not `500`.** It is a client mistake (4xx), not a server error (5xx). The message says what is missing, so the client knows how to fix the request.
-- **Errors are plain text** (`text/plain`), not an HTML page: this is an API, mostly called by programs, not a website.
-- **Plain text is also safer:** the user input is sent back in the response. With `text/plain`, the browser displays it as text and never executes it (no XSS).
+- **Plain text responses, not HTML:** this is an API, called by programs (curl, other services), not a website. Plain text is simpler for them to read than an HTML page.
+- **Safer against XSS:** the response repeats what the user sent (first and last name). If someone sends code as a name (e.g. `<script>...</script>`), a browser would run it in an HTML page. In plain text, it is only displayed, never run.
 - **Port `8080`:** ports below 1024 need root privileges. With `8080`, the service can run as a non-root user.
 
 ### Health check: `/healthz`
@@ -184,13 +184,14 @@ I chose an HTTP check rather than a TCP check: a TCP check only proves the port 
 The server writes structured JSON logs to stdout with `log/slog` (Go standard library, no dependency):
 
 - one line at startup (`server starting`, with the port);
-- one line per request on /hello and unknown routes (404): path, status code, duration in milliseconds;
+- one line per request on `/hello` and unknown routes (404): path, status code, duration in milliseconds;
 - one line if the server can't start (e.g. port already in use), then it exits with code `1` so Kubernetes sees a failure and restarts the container.
 
 ```json
 {"time":"...","level":"INFO","msg":"request","path":"/hello","status":200,"duration_ms":0.05}
 ```
 
+- **Logged by hand in each handler:** `/hello` and the catch-all `/` (404) call a small `logRequest` function. It is simple and enough for a service with one route; with more routes, a logging middleware would be better (see Limits).
 - **JSON on stdout:** Kubernetes collects stdout, and each field (`level`, `status`…) can be searched and filtered in Cloud Logging, ELK or Loki, without fragile parsing rules. The collection itself is the platform's job (an agent like Vector or Fluent Bit), not the app's. Writing to stdout also works with the read-only filesystem.
 - **No personal data in logs:** `firstname` and `lastname` are not logged (GDPR). Logs describe the service's behaviour (path, status, duration), not user data.
 - **`/healthz` is not logged:** it's an internal check called every few seconds by the Kubernetes probes (about 50,000 lines a day with 2 pods). These lines would drown the real requests. If a probe fails, Kubernetes already shows it in the pod Events (`kubectl describe pod`).
@@ -202,7 +203,7 @@ The `Containerfile` uses a multi-stage build:
 1. **Build stage** (`golang:1.27.4-alpine`): compiles the server into a static binary, with cgo disabled (`CGO_ENABLED=0`), so it doesn't depend on the C library (libc).
 2. **Runtime stage** (`gcr.io/distroless/static-debian13:nonroot`): copies only this binary into a distroless image, with no shell and no package manager, and runs it as a non-root user (`65532`).
 
-Result: a very small image (~10 MB), with a reduced attack surface. A Trivy scan of the image reports no vulnerabilities. »
+Result: a very small image (~10 MB), with a reduced attack surface. A Trivy scan of the image reports no vulnerabilities. 
  
 - **Base images pinned by tag + digest** (`golang:1.27.4-alpine@sha256:...`), not `latest`: the tag is for humans (readable), the digest guarantees the exact same image at every build, even if the tag is moved. Every image change is a deliberate, traceable change. In production, Renovate or Dependabot would open a PR when a new version is released, and a Trivy scan in CI would flag vulnerabilities in the base images.
 - **No shell in the image**: to debug, I use the logs, `/healthz`, and `kubectl debug` if I need a shell.
@@ -265,7 +266,6 @@ GitLab CI / GitHub Actions    ArgoCD                             Kubernetes
 **What I would add in production:**
 - A CI pipeline triggered on every push, tagging the image with the commit SHA, so we always know which code is running.
 - Automated deployment with GitOps (ArgoCD): the CI updates the image tag in the manifests, and ArgoCD syncs the cluster from Git. Every change goes through a reviewed merge request, and a rollback is a `git revert`.
-- Renovate to update the base images pinned by digest.
 
 ## Project Architecture
  
@@ -299,7 +299,7 @@ client ──► public IP :80 (Google load balancer) ──► Service greeting
   TLS is terminated at the Ingress: the Go server stays plain HTTP on `8080`, and certificates are managed in one place, not in each app.
 - **Single node, Spot VM:** the cluster has one node, a Spot VM that Google can reclaim at any time. The 2 replicas protect against a pod failure, not a node failure: a short downtime is possible. In production: several nodes across zones, pods spread across them, and a cluster autoscaler.
 - **Request logging is done by hand:** each handler (`/hello`, and the catch-all `/` for 404s) calls `logRequest` itself. In production, a logging middleware would log every request in one place. An Ingress would also log all HTTP traffic, outside the app.
-- **No CI pipeline on push yet:** `cloudbuild.yaml` describes the build (build → Trivy → push), but nothing runs automatically on each push. Next step: a CI pipeline on every push and merge request (`go vet`, image build, Trivy scan), with GitHub Actions since the repo is on GitHub (with GitLab CI, the stages would be the same). The deployment would then be handled by ArgoCD (GitOps): the CI updates the image tag in the manifests, and ArgoCD syncs the cluster from Git.
+- **No CI pipeline on push yet:** `cloudbuild.yaml` describes the build, but nothing runs automatically on each push (see "What goes in CI / at runtime" above). With GitHub Actions or GitLab CI, the stages would be the same: `go vet`, image build, Trivy scan, push.
 - **No autoscaling:** in production, I would add a HorizontalPodAutoscaler based on CPU usage (relative to the CPU request), with a minimum and a maximum number of replicas.
 - **Simple YAML manifests:** fine for a single environment. With several environments, I would use Kustomize overlays (image, replicas per environment).
 - **Manual setup:** the Artifact Registry repository was created by hand for this test. In production, it would be managed with Terraform, with a dedicated service account for Cloud Build holding only the roles it needs.
