@@ -5,17 +5,25 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"time"
 )
 
+func logRequest(r *http.Request, status int, start time.Time) {
+	slog.Info("request", "path", r.URL.Path, "status", status, "duration_ms", float64(time.Since(start).Microseconds())/1000)
+}
+
 func hello(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	firstname := r.URL.Query().Get("firstname")
 	lastname := r.URL.Query().Get("lastname")
 
 	if firstname == "" || lastname == "" {
 		http.Error(w, "400 Bad Request: firstname and lastname are required", http.StatusBadRequest)
+		logRequest(r, http.StatusBadRequest, start)
 		return
 	}
 	fmt.Fprintf(w, "Hello %s %s\n", firstname, lastname)
+	logRequest(r, http.StatusOK, start)
 }
 
 func healthz(w http.ResponseWriter, r *http.Request) {

@@ -159,6 +159,22 @@ Kubernetes calls this route regularly (liveness and readiness probes) to check t
  
 I chose an HTTP check rather than a TCP check: a TCP check only proves the port is open, while an HTTP check proves the Go code actually answers.
 
+### Logs
+
+The server writes structured JSON logs to stdout with `log/slog` (Go standard library, no dependency):
+
+- one line at startup (`server starting`, with the port);
+- one line per `/hello` request: path, status code, duration in milliseconds;
+- one line if the server can't start (e.g. port already in use), then it exits with code `1` so Kubernetes sees a failure and restarts the container.
+
+```json
+{"time":"...","level":"INFO","msg":"request","path":"/hello","status":200,"duration_ms":0.05}
+```
+
+- **JSON on stdout:** Kubernetes collects stdout, and each field (`level`, `status`…) can be searched and filtered in Cloud Logging, ELK or Loki, without fragile parsing rules. The collection itself is the platform's job (an agent like Vector or Fluent Bit), not the app's. Writing to stdout also works with the read-only filesystem.
+- **No personal data in logs:** `firstname` and `lastname` are not logged (GDPR). Logs describe the service's behaviour (path, status, duration), not user data.
+- **`/healthz` is not logged:** it's an internal check called every few seconds by the Kubernetes probes (about 50,000 lines a day with 2 pods). These lines would drown the real requests. If a probe fails, Kubernetes already shows it in the pod Events (`kubectl describe pod`).
+
 ### Container image
 
 The `Containerfile` uses a multi-stage build:
@@ -235,7 +251,7 @@ client ──► public IP :80 (Google load balancer) ──► Service greeting
 - **No autoscaling:** in production, I would add a HorizontalPodAutoscaler based on CPU usage (relative to the CPU request), with a minimum and a maximum number of replicas.
 - **Plain manifests:** fine for a single environment. With several environments, I would use Kustomize overlays (image, replicas per environment).
 - **Manual setup:** the Artifact Registry repository was created by hand for this test. In production, it would be managed with Terraform, with a dedicated service account for Cloud Build holding only the roles it needs.
-- **Logs:** plain text for now. In production, I would write structured JSON logs to stdout with `log/slog`, so they can be collected and searched (Loki, Elasticsearch).
+- **Observability:** logs are structured JSON, but there are no metrics yet. Next step: expose a `/metrics` endpoint (Prometheus client library) with a request counter and a duration histogram, scraped by Prometheus, with a Grafana dashboard (rate, errors, duration) and alerts. Request logging could also move to a middleware wrapping all routes.
 ## Resources
  
 - [Go: Writing Web Applications (net/http)](https://go.dev/doc/articles/wiki/)
