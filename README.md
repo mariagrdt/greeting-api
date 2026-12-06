@@ -17,8 +17,6 @@ It is built for the Wiremind technical test: the service is containerized and de
 
 ## Instructions
 
-### Requirements
-
 ### Run locally
 
 ```bash
@@ -26,11 +24,22 @@ git clone https://github.com/mariagrdt/greeting-api.git
 cd greeting-api
 go run .
 ```
-The server listens on port `8080`.
+
+### Configuration
+
+| Variable | Default | Description |
+|---|---|---|
+| `PORT` | `8080` | Port the server listens on |
+
+```bash
+PORT=9090 go run .
+```
+
+On the cluster, `PORT` is set in `k8s/deployment.yaml` (`env`).
 
 ### Build the image
 
-The GKE nodes are x86 (`amd64`), so the image must be built for `linux/amd64`, even from an ARM Mac.
+The GKE nodes are x86 (`amd64`), so the image must be built for `linux/amd64`, even from an ARM Mac (my case).
  
 **Test locally** (native architecture):
  
@@ -48,39 +57,34 @@ docker buildx build --platform linux/amd64 -f Containerfile \
   --push .
 ```
  
-**With Cloud Build** (`cloudbuild.yaml`, builds on x86 machines):
-```bash
-gcloud builds submit --region europe-west4 \
-  --default-buckets-behavior regional-user-owned-bucket
-```
- 
-The Cloud Build step succeeds, but the push fails in this project: the Cloud Build service account has no write access to Artifact Registry, and my Editor role can't grant IAM roles. I asked for the role. In the meantime, the image was built locally with `buildx` and pushed with my own account.
+**With Cloud Build** (preferred method):
 
- 
 ```bash
 gcloud builds submit --region europe-west4 \
   --default-buckets-behavior regional-user-owned-bucket
 ```
+
+Cloud Build builds the image on x86 machines, the same way for everyone whatever their laptop (ARM Mac, x86 PC…), and every build is recorded with its logs. `cloudbuild.yaml` runs: `docker build` → Trivy scan (`--severity HIGH,CRITICAL --exit-code 1`) → push. If Trivy finds a high or critical vulnerability, the build fails and the image is never pushed.
  
-Cloud Build is the preferred way: the image is built on x86 machines, the same way for everyone, whatever their laptop (ARM Mac, x86 PC…), and every build is recorded with its logs.
- 
-`cloudbuild.yaml` runs: `docker build` → **Trivy scan** (`--severity HIGH,CRITICAL --exit-code 1`) → push. If Trivy finds a high or critical vulnerability, the build fails and the image is never pushed.
- 
-In this project, Cloud Build runs as the default compute service account, which has almost no permissions. My Editor role lets me manage bucket permissions, but not Artifact Registry or project permissions. So:
- 
+#### Why the image was built with `buildx` for this test
+
 | Problem | What I did |
 |---|---|
 | The service account can't read the source in the Cloud Build bucket | Granted `roles/storage.objectViewer` on this bucket only |
 | It can't write logs to Cloud Logging | Created my own logs bucket and granted `roles/storage.objectUser` + `roles/storage.legacyBucketReader` on it (`logsBucket` + `GCS_ONLY` in `cloudbuild.yaml`) |
-| It can't push the image to Artifact Registry | **Can't fix with my role.** The build step succeeds, the push is denied (`artifactregistry.repositories.uploadArtifacts`). |
- 
-That's why the image currently in Artifact Registry was built locally with `buildx --platform linux/amd64` and pushed with my own account.
- 
+| It can't push the image to Artifact Registry | **Can't fix with my role.** The build and Trivy steps succeed, the push is denied (`artifactregistry.repositories.uploadArtifacts`). |
+
+So the image was built locally for `linux/amd64` with `buildx` and pushed with my own account.
+
 **Once the service account has the missing roles** (`roles/artifactregistry.writer` on the repository, `roles/logging.logWriter` on the project):
- 
+
 1. In `cloudbuild.yaml`, replace `logsBucket` + `GCS_ONLY` with `logging: CLOUD_LOGGING_ONLY` (centralized logs, searchable in the console).
-2. Build with `gcloud beta builds submit` (same flags as above) to stream the logs.
+2. Build with `gcloud beta builds submit` to stream the logs:
+   ```bash
+   gcloud beta builds submit --region europe-west4 \
+     --default-buckets-behavior regional-user-owned-bucket
 3. Delete the temporary logs bucket: `gcloud storage rm --recursive gs://<PROJECT_ID>-build-logs`.
+
 If only `roles/artifactregistry.writer` is granted, keep the logs bucket and run `gcloud builds submit` as is.
  
 ### Deploy on GKE

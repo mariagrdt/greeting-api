@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"log"
 	"net/http"
 )
@@ -23,6 +24,11 @@ func healthz(w http.ResponseWriter, r *http.Request) {
 
 func main() {
 	http.HandleFunc("/hello", hello)
-	http.HandleFunc("/healthz", healthz) // probes (if the server is healthy, responds 200)
-	log.Fatal(http.ListenAndServe(":8080", nil))
+	http.HandleFunc("/healthz", healthz) // used by Kubernetes probes: answers 200 when the server is healthy.
+
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	log.Fatal(http.ListenAndServe(":" + port, nil))
 }
