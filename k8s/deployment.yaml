@@ -21,7 +21,7 @@ spec:
     spec:
       containers:
       - name: greeting-api
-        image: europe-west4-docker.pkg.dev/mariajuin-wiremind-d363/greeting-api/greeting-api:v2
+        image: europe-west4-docker.pkg.dev/mariajuin-wiremind-d363/greeting-api/greeting-api:v3
         env:
         - name: PORT
           value: "8080"

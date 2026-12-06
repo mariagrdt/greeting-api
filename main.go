@@ -26,10 +26,14 @@ func hello(w http.ResponseWriter, r *http.Request) {
 	logRequest(r, http.StatusOK, start)
 }
 
+// healthz is used by the Kubernetes probes.
+// Not logged on purpose: it is called every few seconds.
 func healthz(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "ok\n")
 }
 
+// notFound handles every unknown route ("/" matches anything not matched
+// by a more specific route), so 404s are logged too.
 func notFound(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	http.NotFound(w, r)

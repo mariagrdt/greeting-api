@@ -1,15 +1,15 @@
 # Build the image, then scan it with Trivy (fails on HIGH/CRITICAL).
 steps: 
 - name: 'gcr.io/cloud-builders/docker'
-  args: ["build", "-f", "Containerfile", "-t", "europe-west4-docker.pkg.dev/$PROJECT_ID/greeting-api/greeting-api:v2", "." ]
+  args: ["build", "-f", "Containerfile", "-t", "europe-west4-docker.pkg.dev/$PROJECT_ID/greeting-api/greeting-api:v3", "." ]
 
 - name: aquasec/trivy:0.76.2
-  args: ["image", "--severity", "HIGH,CRITICAL", "--exit-code", "1", "europe-west4-docker.pkg.dev/$PROJECT_ID/greeting-api/greeting-api:v2" ]
+  args: ["image", "--severity", "HIGH,CRITICAL", "--exit-code", "1", "europe-west4-docker.pkg.dev/$PROJECT_ID/greeting-api/greeting-api:v3" ]
 
 
 # Push the image to Artifact Registry
 images:
- - "europe-west4-docker.pkg.dev/$PROJECT_ID/greeting-api/greeting-api:v2"
+ - "europe-west4-docker.pkg.dev/$PROJECT_ID/greeting-api/greeting-api:v3"
 
 logsBucket: "gs://mariajuin-wiremind-d363-build-logs"
 options:

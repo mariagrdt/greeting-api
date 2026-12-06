@@ -68,6 +68,8 @@ Cloud Build builds the image on x86 machines, the same way for everyone whatever
  
 #### Why the image was built with `buildx` for this test
 
+Cloud Build runs as the project's default compute service account, which has almost no permissions. My Editor role lets me manage bucket permissions, but not Artifact Registry or project permissions:
+
 | Problem | What I did |
 |---|---|
 | The service account can't read the source in the Cloud Build bucket | Granted `roles/storage.objectViewer` on this bucket only |
@@ -83,6 +85,7 @@ So the image was built locally for `linux/amd64` with `buildx` and pushed with m
    ```bash
    gcloud beta builds submit --region europe-west4 \
      --default-buckets-behavior regional-user-owned-bucket
+    ```
 3. Delete the temporary logs bucket: `gcloud storage rm --recursive gs://<PROJECT_ID>-build-logs`.
 
 If only `roles/artifactregistry.writer` is granted, keep the logs bucket and run `gcloud builds submit` as is.
@@ -181,7 +184,7 @@ I chose an HTTP check rather than a TCP check: a TCP check only proves the port 
 The server writes structured JSON logs to stdout with `log/slog` (Go standard library, no dependency):
 
 - one line at startup (`server starting`, with the port);
-- one line per `/hello` request: path, status code, duration in milliseconds;
+- one line per request on /hello and unknown routes (404): path, status code, duration in milliseconds;
 - one line if the server can't start (e.g. port already in use), then it exits with code `1` so Kubernetes sees a failure and restarts the container.
 
 ```json
@@ -198,7 +201,8 @@ The `Containerfile` uses a multi-stage build:
  
 1. **Build stage** (`golang:1.27.4-alpine`): compiles the server into a static binary, with cgo disabled (`CGO_ENABLED=0`), so it doesn't depend on the C library (libc).
 2. **Runtime stage** (`gcr.io/distroless/static-debian13:nonroot`): copies only this binary into a distroless image, with no shell and no package manager, and runs it as a non-root user (`65532`).
-Result: a very small image, with a reduced attack surface.
+
+Result: a very small image (~10 MB), with a reduced attack surface. A Trivy scan of the image reports no vulnerabilities. »
  
 - **Base images pinned by tag + digest** (`golang:1.27.4-alpine@sha256:...`), not `latest`: the tag is for humans (readable), the digest guarantees the exact same image at every build, even if the tag is moved. Every image change is a deliberate, traceable change. In production, Renovate or Dependabot would open a PR when a new version is released, and a Trivy scan in CI would flag vulnerabilities in the base images.
 - **No shell in the image**: to debug, I use the logs, `/healthz`, and `kubectl debug` if I need a shell.
@@ -218,7 +222,8 @@ Two manifests in `k8s/`:
   - memory limit `64Mi`: a memory leak can't take down the node (the container is OOMKilled and restarted);
   - **no CPU limit**: a CPU limit can throttle the pod even when the node has idle CPU. The CPU request still guarantees its share.
 - **`securityContext`**, following the [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) `restricted` profile: `runAsNonRoot`, `allowPrivilegeEscalation: false`, all Linux capabilities dropped, `seccompProfile: RuntimeDefault`. Plus `readOnlyRootFilesystem: true`, since the server writes no files. The image is already non-root: Kubernetes enforces it and locks down the rest.
-- **Image pinned to `v1`**, built for `linux/amd64`.
+- **Image pinned to `v3`**, built for `linux/amd64`.
+
 **`service.yaml`**
 - **Type `LoadBalancer`**: Google creates a load balancer with a public IP, as asked (plain HTTP on a raw IP).
 - **Port `80` → `targetPort` `8080`**: clients use the standard HTTP port, the container listens on `8080` without special privileges.
@@ -266,7 +271,7 @@ GitLab CI / GitHub Actions    ArgoCD                             Kubernetes
  
 ```
 greeting-api/
-├── main.go             # the HTTP server (/hello, /healthz)
+├── main.go             # the HTTP server (/hello, /healthz, 404 for other routes)
 ├── go.mod              # Go module definition
 ├── Containerfile       # multi-stage build → distroless image
 ├── cloudbuild.yaml     # CI: build → Trivy scan → push
@@ -292,11 +297,14 @@ client ──► public IP :80 (Google load balancer) ──► Service greeting
   - add an Ingress in front of the Service (which becomes internal, `ClusterIP`), listening on `443` and redirecting `80` to `443`;
   - let cert-manager (Let's Encrypt) or a Google-managed certificate issue and renew the TLS certificate.
   TLS is terminated at the Ingress: the Go server stays plain HTTP on `8080`, and certificates are managed in one place, not in each app.
+- **Single node, Spot VM:** the cluster has one node, a Spot VM that Google can reclaim at any time. The 2 replicas protect against a pod failure, not a node failure: a short downtime is possible. In production: several nodes across zones, pods spread across them, and a cluster autoscaler.
+- **Request logging is done by hand:** each handler (`/hello`, and the catch-all `/` for 404s) calls `logRequest` itself. In production, a logging middleware would log every request in one place. An Ingress would also log all HTTP traffic, outside the app.
 - **No CI pipeline on push yet:** `cloudbuild.yaml` describes the build (build → Trivy → push), but nothing runs automatically on each push. Next step: a CI pipeline on every push and merge request (`go vet`, image build, Trivy scan), with GitHub Actions since the repo is on GitHub (with GitLab CI, the stages would be the same). The deployment would then be handled by ArgoCD (GitOps): the CI updates the image tag in the manifests, and ArgoCD syncs the cluster from Git.
 - **No autoscaling:** in production, I would add a HorizontalPodAutoscaler based on CPU usage (relative to the CPU request), with a minimum and a maximum number of replicas.
 - **Simple YAML manifests:** fine for a single environment. With several environments, I would use Kustomize overlays (image, replicas per environment).
 - **Manual setup:** the Artifact Registry repository was created by hand for this test. In production, it would be managed with Terraform, with a dedicated service account for Cloud Build holding only the roles it needs.
-- **Observability:** logs are structured JSON, but there are no metrics yet. Next step: expose a `/metrics` endpoint (Prometheus client library) with a request counter and a duration histogram, scraped by Prometheus, with a Grafana dashboard (rate, errors, duration) and alerts. Request logging could also move to a middleware wrapping all routes.
+- **Observability:** logs are structured JSON, but there are no metrics yet. Next step: expose a `/metrics` endpoint (Prometheus client library) with a request counter and a duration histogram, scraped by Prometheus, with a Grafana dashboard (rate, errors, duration) and alerts. 
+
 ## Resources
  
 - [Go: Writing Web Applications (net/http)](https://go.dev/doc/articles/wiki/)
