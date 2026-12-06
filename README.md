@@ -103,6 +103,23 @@ kubectl get pods
 kubectl get service greeting-api      # EXTERNAL-IP column
 ```
 
+**Check which version is running and read the logs:**
+
+```bash
+kubectl get deployment greeting-api -o wide   # IMAGES column: ...:v1 or ...:v2
+kubectl logs -l app=greeting-api              # JSON logs of all the pods (label selector)
+```
+
+**Deploy a new version:** build and push the image with a new tag (e.g. `v3`), update `image:` in `k8s/deployment.yaml`, then `kubectl apply -f k8s/`. Kubernetes replaces the pods one by one (rolling update): a new pod only receives traffic once its readiness probe passes, so the service is never down.
+
+**Roll back:**
+
+```bash
+kubectl rollout history deployment/greeting-api   # list of revisions
+kubectl rollout undo deployment/greeting-api      # back to the previous revision
+kubectl apply -f k8s/                             # back to what the manifest (and Git) says
+```
+
 To debug a pod: `kubectl describe pod <name>` (Events at the bottom), then `kubectl logs <name>`
  
 ## Usage
@@ -211,10 +228,38 @@ Two manifests in `k8s/`:
  
 **The image contains only the binary**: no secrets, no environment-specific configuration. The same image can run in dev, staging and production without being rebuilt.
 
-**Already in place:** `cloudbuild.yaml` describes the CI pipeline (build → Trivy → push). It works up to the scan; only the push is blocked by the service account permissions.
+| In the image | In CI | At runtime |
+|---|---|---|
+| The compiled binary | Tests, image build, Trivy scan, push to the registry | Configuration through environment variables (e.g. `PORT`) |
+| | | Secrets through Kubernetes Secrets |
+| | | Replicas, resources, probes, security settings (Kubernetes manifests) |
+
+**Secrets:** this service has none. If it needed one (e.g. a database password), it would be stored in a Kubernetes Secret, ideally synced from a vault (Vault or Google Secret Manager) with External Secrets, and injected at runtime as an environment variable: never in the image or in Git.
+
+How it would fit together in production (with GitLab CI and ArgoCD):
+
+```
+1. CI (pipeline)               2. Deployment (CD)                  3. Runtime
+GitLab CI / GitHub Actions    ArgoCD                             Kubernetes
+─────────────────────────     ──────────────────────────         ─────────────────────────
+• tests                       • reads the manifests in Git       • starts the pods
+• image build                 • renders them with Kustomize      • gives them their config:
+• Trivy scan                    (base + prod overlay)              PORT, secrets…
+• image push                  • applies them to the cluster      • watches them (probes)
+• updates the image tag
+  in Git
+```
+
+
+**Already in place:** 
+- `cloudbuild.yaml` describes the CI pipeline (build → Trivy → push). It works up to the scan; only the push is blocked by the service account permissions.
+- The port is read from the `PORT` environment variable, set in `k8s/deployment.yaml`: an example of configuration given at runtime.
+- Deployment is a manual `kubectl apply -f k8s/` with plain manifests.
+
  
 **What I would add in production:**
-
+- A CI pipeline triggered on every push, tagging the image with the commit SHA, so we always know which code is running.
+- Automated deployment with GitOps (ArgoCD): the CI updates the image tag in the manifests, and ArgoCD syncs the cluster from Git. Every change goes through a reviewed merge request, and a rollback is a `git revert`.
 - Renovate to update the base images pinned by digest.
 
 ## Project Architecture
@@ -249,7 +294,7 @@ client ──► public IP :80 (Google load balancer) ──► Service greeting
   TLS is terminated at the Ingress: the Go server stays plain HTTP on `8080`, and certificates are managed in one place, not in each app.
 - **No CI pipeline on push yet:** `cloudbuild.yaml` describes the build (build → Trivy → push), but nothing runs automatically on each push. Next step: a CI pipeline on every push and merge request (`go vet`, image build, Trivy scan), with GitHub Actions since the repo is on GitHub (with GitLab CI, the stages would be the same). The deployment would then be handled by ArgoCD (GitOps): the CI updates the image tag in the manifests, and ArgoCD syncs the cluster from Git.
 - **No autoscaling:** in production, I would add a HorizontalPodAutoscaler based on CPU usage (relative to the CPU request), with a minimum and a maximum number of replicas.
-- **Plain manifests:** fine for a single environment. With several environments, I would use Kustomize overlays (image, replicas per environment).
+- **Simple YAML manifests:** fine for a single environment. With several environments, I would use Kustomize overlays (image, replicas per environment).
 - **Manual setup:** the Artifact Registry repository was created by hand for this test. In production, it would be managed with Terraform, with a dedicated service account for Cloud Build holding only the roles it needs.
 - **Observability:** logs are structured JSON, but there are no metrics yet. Next step: expose a `/metrics` endpoint (Prometheus client library) with a request counter and a duration histogram, scraped by Prometheus, with a Grafana dashboard (rate, errors, duration) and alerts. Request logging could also move to a middleware wrapping all routes.
 ## Resources

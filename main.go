@@ -30,12 +30,19 @@ func healthz(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "ok\n")
 }
 
+func notFound(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	http.NotFound(w, r)
+	logRequest(r, http.StatusNotFound, start)
+}
+
 func main() {
 	handler := slog.NewJSONHandler(os.Stdout, nil) // How and where: JSON, on stdout
 	logger := slog.New(handler)                    // the logger, built on this handler
 	slog.SetDefault(logger)                        // used everywhere (slog.Info, slog.Error)
 
 	http.HandleFunc("/hello", hello)
+	http.HandleFunc("/", notFound)
 	http.HandleFunc("/healthz", healthz) // used by Kubernetes probes: answers 200 when the server is healthy.
 
 	port := os.Getenv("PORT") // Port from the PORT environment variable (set in k8s/deployment.yaml),
