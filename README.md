@@ -53,7 +53,7 @@ docker run --rm -p 8080:8080 greeting-api:dev
 ```bash
 gcloud auth configure-docker europe-west4-docker.pkg.dev
 docker buildx build --platform linux/amd64 -f Containerfile \
-  -t europe-west4-docker.pkg.dev/<PROJECT_ID>/greeting-api/greeting-api:v1 \
+  -t europe-west4-docker.pkg.dev/<PROJECT_ID>/greeting-api/greeting-api:v3 \
   --push .
 ```
  
@@ -113,7 +113,7 @@ kubectl get deployment greeting-api -o wide   # IMAGES column: ...:v3
 kubectl logs -l app=greeting-api              # JSON logs of all the pods (label selector)
 ```
 
-**Deploy a new version:** build and push the image with a new tag (e.g. `v3`), update `image:` in `k8s/deployment.yaml`, then `kubectl apply -f k8s/`. Kubernetes replaces the pods one by one (rolling update): a new pod only receives traffic once its readiness probe passes, so the service is never down.
+**Deploy a new version:** build and push the image with a new tag (e.g. `v4`), update `image:` in `k8s/deployment.yaml`, then `kubectl apply -f k8s/`. Kubernetes replaces the pods one by one (rolling update): a new pod only receives traffic once its readiness probe passes, so the service is never down.
 
 **Roll back:**
 
@@ -299,10 +299,11 @@ client ──► public IP :80 (Google load balancer) ──► Service greeting
   TLS is terminated at the Ingress: the Go server stays plain HTTP on `8080`, and certificates are managed in one place, not in each app.
 - **Single node, Spot VM:** the cluster has one node, a Spot VM that Google can reclaim at any time. The 2 replicas protect against a pod failure, not a node failure: a short downtime is possible. In production: several nodes across zones, pods spread across them, and a cluster autoscaler.
 - **Request logging is done by hand:** each handler (`/hello`, and the catch-all `/` for 404s) calls `logRequest` itself. In production, a logging middleware would log every request in one place. An Ingress would also log all HTTP traffic, outside the app.
+- **No graceful shutdown:** on `SIGTERM` (sent by Kubernetes when it stops a pod, e.g. during a rolling update), the server stops at once, so an in-flight request could be cut. Next step: catch `SIGTERM` and call `http.Server.Shutdown` to finish in-flight requests before exiting.
 - **No CI pipeline on push yet:** `cloudbuild.yaml` describes the build, but nothing runs automatically on each push (see "What goes in CI / at runtime" above). With GitHub Actions or GitLab CI, the stages would be the same: `go vet`, image build, Trivy scan, push.
 - **No autoscaling:** in production, I would add a HorizontalPodAutoscaler based on CPU usage (relative to the CPU request), with a minimum and a maximum number of replicas.
 - **Simple YAML manifests:** fine for a single environment. With several environments, I would use Kustomize overlays (image, replicas per environment).
-- **Manual setup:** the Artifact Registry repository was created by hand for this test. In production, it would be managed with Terraform, with a dedicated service account for Cloud Build holding only the roles it needs.
+- **Manual setup:** the Artifact Registry repository was created by hand for this test. In production, it would be managed with Terraform, and Cloud Build would get its own dedicated service account with only the roles it needs, like the `gke-nodes` account used by the cluster nodes.
 - **Observability:** logs are structured JSON, but there are no metrics yet. Next step: expose a `/metrics` endpoint (Prometheus client library) with a request counter and a duration histogram, scraped by Prometheus, with a Grafana dashboard (rate, errors, duration) and alerts. 
 
 ## Resources
